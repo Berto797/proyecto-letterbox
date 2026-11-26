@@ -8,11 +8,17 @@ from tmdb_client import BASE_URL, TMDBClient
 
 
 class FakeResponse:
-    """Respuesta falsa de requests: devuelve un JSON preparado o lanza un error."""
+    """Respuesta falsa de requests: código de estado, JSON y error opcional."""
 
-    def __init__(self, payload: dict[str, Any], error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        error: Exception | None = None,
+        status_code: int = 200,
+    ) -> None:
         self.payload = payload
         self.error = error
+        self.status_code = status_code
 
     def json(self) -> dict[str, Any]:
         return self.payload
@@ -117,3 +123,53 @@ def test_search_movies_raises_on_http_error(
 
     with pytest.raises(requests.HTTPError):
         client.search_movies("Oslo", "2021")
+
+
+def test_get_movie_details_sends_request(
+    client: TMDBClient, session: FakeSession
+) -> None:
+    client.get_movie_details(419430)
+
+    assert session.calls == [
+        {
+            "url": "https://api.themoviedb.org/3/movie/419430",
+            "params": {
+                "append_to_response": "credits,keywords,watch/providers",
+                "language": "en-US",
+            },
+            "timeout": 10,
+        }
+    ]
+
+
+def test_get_movie_details_returns_details(
+    client: TMDBClient, session: FakeSession
+) -> None:
+    session.response = FakeResponse({"id": 419430, "title": "Get Out"})
+
+    result = client.get_movie_details(419430)
+
+    assert result == {"id": 419430, "title": "Get Out"}
+
+
+def test_get_movie_details_not_found(client: TMDBClient, session: FakeSession) -> None:
+    session.response = FakeResponse(
+        {"status_code": 34, "status_message": "The resource ..."},
+        error=requests.HTTPError("404"),
+        status_code=404,
+    )
+
+    result = client.get_movie_details(1)
+
+    assert result is None
+
+
+def test_get_movie_details_raises_on_http_error(
+    client: TMDBClient, session: FakeSession
+) -> None:
+    session.response = FakeResponse(
+        {}, error=requests.HTTPError("401"), status_code=401
+    )
+
+    with pytest.raises(requests.HTTPError):
+        client.get_movie_details(419430)
