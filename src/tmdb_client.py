@@ -8,6 +8,7 @@ from urllib3.util import Retry
 
 BASE_URL = "https://api.themoviedb.org/3"
 TIMEOUT = 10
+LANGUAGE = "en-US"
 MAX_RETRIES = 3
 BACKOFF_FACTOR = 1
 RETRY_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
@@ -32,10 +33,12 @@ class TMDBClient:
         """Busca películas en TMDB por título y, si se indica, por año.
 
         Solo devuelve la primera página de resultados (hasta 20), que suele
-        bastar para encontrar la película buscada. Los errores temporales
-        (429 y 5xx) y los fallos de conexión se reintentan hasta
-        MAX_RETRIES veces, con una espera creciente entre intentos que
-        respeta la cabecera Retry-After si TMDB la envía.
+        bastar para encontrar la película buscada. Los textos de los
+        resultados, como title y overview, llegan en inglés (LANGUAGE);
+        original_title sigue en el idioma original de la película. Los
+        errores temporales (429 y 5xx) y los fallos de conexión se
+        reintentan hasta MAX_RETRIES veces, con una espera creciente entre
+        intentos que respeta la cabecera Retry-After si TMDB la envía.
 
         Args:
             title: Título que se busca.
@@ -57,7 +60,7 @@ class TMDBClient:
         """
         response = self.session.get(
             f"{BASE_URL}/search/movie",
-            params={"query": title, "primary_release_year": year},
+            params={"query": title, "primary_release_year": year, "language": LANGUAGE},
             timeout=TIMEOUT,
         )
         response.raise_for_status()

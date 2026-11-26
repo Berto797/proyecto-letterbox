@@ -73,12 +73,12 @@ def test_tmdb_client_configures_retries() -> None:
     [
         pytest.param(
             "2021",
-            {"query": "Oslo", "primary_release_year": "2021"},
+            {"query": "Oslo", "primary_release_year": "2021", "language": "en-US"},
             id="with_year",
         ),
         pytest.param(
             None,
-            {"query": "Oslo", "primary_release_year": None},
+            {"query": "Oslo", "primary_release_year": None, "language": "en-US"},
             id="without_year",
         ),
     ],
