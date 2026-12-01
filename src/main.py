@@ -40,12 +40,16 @@ def _apply_manual_matches() -> None:
         print(f"Se han aplicado {applied_count} emparejamientos manuales")
 
 
-def _match_films() -> None:
-    """Empareja con TMDB las películas pendientes e imprime un resumen por estado."""
+def _create_tmdb_client() -> TMDBClient:
+    """Crea el cliente de TMDB con el token de la variable de entorno TMDB_TOKEN."""
     token = os.environ.get("TMDB_TOKEN")
     if not token:
         raise ValueError("Falta TMDB_TOKEN en el archivo .env")
-    client = TMDBClient(token)
+    return TMDBClient(token)
+
+
+def _match_films(client: TMDBClient) -> None:
+    """Empareja con TMDB las películas pendientes e imprime un resumen por estado."""
     counts = match_pending_films(client.search_movies)
     if not counts:
         print("No hay películas pendientes de emparejar")
@@ -121,7 +125,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         if not args.match_only:
             _load_watchlist(keep_original=args.keep_original)
         _apply_manual_matches()
-        _match_films()
+        client = _create_tmdb_client()
+        _match_films(client)
         _write_review_file()
     except (
         ValueError,
