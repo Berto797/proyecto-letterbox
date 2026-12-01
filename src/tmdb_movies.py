@@ -1,12 +1,16 @@
 """Descarga de los detalles de las películas y guardado en raw_tmdb_movies."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import psycopg
 from psycopg.rows import TupleRow, class_row
 from psycopg.types.json import Jsonb
+
+from db import open_connection
+
+type DetailsFunction = Callable[[int], dict[str, Any] | None]
 
 GET_PENDING_MOVIES = """
     SELECT DISTINCT ON (m.tmdb_id)
@@ -40,6 +44,14 @@ class PendingMovie:
 
     tmdb_id: int
     letterboxd_uri: str
+
+
+@dataclass(frozen=True)
+class DownloadSummary:
+    """Resumen de la descarga: películas descargadas y no encontradas en TMDB."""
+
+    downloaded_count: int
+    not_found: list[PendingMovie]
 
 
 def get_pending_movies(conn: psycopg.Connection[TupleRow]) -> list[PendingMovie]:
@@ -97,3 +109,49 @@ def save_movie_details(
     """
     parameters = {"tmdb_id": tmdb_id, "response": Jsonb(movie_details)}
     conn.execute(UPSERT_RAW_TMDB_MOVIES, parameters)
+
+
+def download_pending_movies(get_details: DetailsFunction) -> DownloadSummary:
+    """Descarga de TMDB los detalles de las películas pendientes y los guarda.
+
+    Abre su propia conexión, obtiene las películas pendientes con
+    get_pending_movies y, para cada una, descarga sus detalles con
+    get_details y los guarda con save_movie_details. Hace commit después
+    de cada película: si algo falla, las ya descargadas quedan guardadas y
+    la siguiente ejecución continúa por la primera que falte. Si
+    get_details devuelve None porque la película no existe en TMDB, la
+    salta sin guardar nada y la apunta en el resumen, para que se pueda
+    corregir su tmdb_id en el archivo manual; como sigue pendiente, se
+    vuelve a intentar en la siguiente ejecución. Cualquier otro error
+    detiene el proceso, sin pasar a la siguiente película.
+
+    Args:
+        get_details: Función que descarga los detalles de una película a
+            partir de su tmdb_id y devuelve None si no existe, normalmente
+            TMDBClient.get_movie_details.
+
+    Returns:
+        DownloadSummary con el número de películas descargadas y la lista
+        de las que no se han encontrado en TMDB. Con cero y una lista vacía
+        si no había ninguna película pendiente.
+
+    Raises:
+        KeyError: Si falta alguna de las variables POSTGRES_*.
+        psycopg.Error: Si falla la conexión con PostgreSQL, la consulta
+            o el guardado de los detalles.
+        Exception: Propaga sin capturar las excepciones de get_details,
+            por ejemplo requests.HTTPError si falla la petición a TMDB.
+    """
+    downloaded_count = 0
+    not_found: list[PendingMovie] = []
+    with open_connection() as conn:
+        pending_movies = get_pending_movies(conn)
+        for movie in pending_movies:
+            movie_details = get_details(movie.tmdb_id)
+            if movie_details is not None:
+                save_movie_details(conn, movie.tmdb_id, movie_details)
+                conn.commit()
+                downloaded_count += 1
+            else:
+                not_found.append(movie)
+    return DownloadSummary(downloaded_count=downloaded_count, not_found=not_found)
