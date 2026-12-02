@@ -15,6 +15,7 @@ from load import load_raw
 from review import apply_manual_matches, write_review_file
 from tmdb_client import TMDBClient
 from tmdb_matches import match_pending_films
+from tmdb_movies import download_pending_movies
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 MANUAL_MATCHES_PATH = PROJECT_DIR / "data" / "manual_matches.csv"
@@ -60,6 +61,22 @@ def _match_films(client: TMDBClient) -> None:
         print(f"Se han emparejado {counts.total()} películas: {status_counts}")
 
 
+def _download_movie_details(client: TMDBClient) -> None:
+    """Descarga los detalles de las películas pendientes e imprime un resumen."""
+    summary = download_pending_movies(client.get_movie_details)
+    if summary.downloaded_count == 0 and not summary.not_found:
+        print("No hay películas pendientes de descargar")
+    elif summary.downloaded_count > 0:
+        print(f"Se han descargado los detalles de {summary.downloaded_count} películas")
+    if summary.not_found:
+        print(
+            f"No se han encontrado en TMDB {len(summary.not_found)} películas. "
+            f"Corrige su tmdb_id en {MANUAL_MATCHES_PATH.relative_to(PROJECT_DIR)}:"
+        )
+        for movie in summary.not_found:
+            print(f"  {movie.letterboxd_uri} (tmdb_id {movie.tmdb_id})")
+
+
 def _write_review_file() -> None:
     """Escribe el CSV de películas por revisar e imprime cuántas son y dónde está."""
     films_count = write_review_file(REVIEW_PATH)
@@ -81,7 +98,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     copia en lugar de moverlo y conserva el original en input. Después
     aplica los emparejamientos manuales de data/manual_matches.csv (si
     existe), empareja con TMDB las películas pendientes, guarda los
-    resultados en tmdb_matches e imprime un resumen por estado. Por
+    resultados en tmdb_matches e imprime un resumen por estado. A
+    continuación, descarga de TMDB los detalles de las películas
+    emparejadas que aún no los tienen, los guarda en raw_tmdb_movies e
+    imprime cuántas se han descargado y cuáles no existen en TMDB. Por
     último, escribe en data/review/pending_matches.csv las películas
     ambiguous y not_found que hay que revisar a mano. Con la opción
     --match-only se salta la carga del CSV y hace el resto de pasos.
@@ -102,8 +122,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     """
     parser = argparse.ArgumentParser(
         description="Carga la watchlist de Letterboxd en PostgreSQL, "
-        "la empareja con TMDB y genera un archivo con las películas "
-        "que hay que revisar a mano"
+        "la empareja con TMDB, descarga los detalles de las películas "
+        "y genera un archivo con las que hay que revisar a mano"
     )
     parser.add_argument(
         "-k",
@@ -117,7 +137,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--match-only",
         action="store_true",
         help="No carga ningún CSV: solo aplica los emparejamientos manuales, "
-        "empareja con TMDB las películas pendientes y escribe el archivo de revisión",
+        "empareja con TMDB las películas pendientes, descarga sus detalles "
+        "y escribe el archivo de revisión",
     )
     args = parser.parse_args(argv)
 
@@ -127,6 +148,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         _apply_manual_matches()
         client = _create_tmdb_client()
         _match_films(client)
+        _download_movie_details(client)
         _write_review_file()
     except (
         ValueError,
