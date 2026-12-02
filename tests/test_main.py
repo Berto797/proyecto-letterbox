@@ -10,22 +10,26 @@ import requests
 import extract
 import main
 from matching import MatchStatus, SearchFunction
+from tmdb_movies import DetailsFunction, DownloadSummary, PendingMovie
 
 VALID_CSV = """Date,Name,Year,Letterboxd URI
 2026-01-01,Get Out,2017,https://boxd.it/eOCm
 2026-01-01,The Handmaiden,2016,https://boxd.it/948A
 """
+NOT_FOUND_MOVIE = PendingMovie(tmdb_id=999, letterboxd_uri="https://boxd.it/aaa")
 
 
 @pytest.fixture(autouse=True)
-def fake_review(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Sustituye los pasos de revisión manual por versiones falsas en todos los tests.
+def fake_db_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Sustituye los pasos que tocan PostgreSQL por versiones falsas en todos los tests.
 
     Se aplica automáticamente a todos los tests de este archivo para que
-    ninguno toque PostgreSQL ni lea o escriba archivos. Las funciones
-    falsas devuelven 0 y apuntan cada llamada ("apply" o "write") en la
-    lista que devuelve la fixture, para comprobar qué pasos se ejecutan y
-    en qué orden.
+    ninguno toque PostgreSQL ni lea o escriba archivos: aplicar los
+    emparejamientos manuales, descargar los detalles de las películas y
+    escribir el archivo de revisión. Las funciones falsas no hacen nada
+    (devuelven 0 o un resumen vacío) y apuntan cada llamada ("apply",
+    "download" o "write") en la lista que devuelve la fixture, para
+    comprobar qué pasos se ejecutan y en qué orden.
     """
     steps: list[str] = []
 
@@ -33,11 +37,16 @@ def fake_review(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         steps.append("apply")
         return 0
 
+    def fake_download_pending_movies(get_details: DetailsFunction) -> DownloadSummary:
+        steps.append("download")
+        return DownloadSummary(downloaded_count=0, not_found=[])
+
     def fake_write_review_file(path: Path) -> int:
         steps.append("write")
         return 0
 
     monkeypatch.setattr(main, "apply_manual_matches", fake_apply_manual_matches)
+    monkeypatch.setattr(main, "download_pending_movies", fake_download_pending_movies)
     monkeypatch.setattr(main, "write_review_file", fake_write_review_file)
 
     return steps
@@ -268,19 +277,19 @@ def test_main_missing_token(
 
 
 def test_main_steps_order(
-    monkeypatch: pytest.MonkeyPatch, fake_review: list[str]
+    monkeypatch: pytest.MonkeyPatch, fake_db_steps: list[str]
 ) -> None:
     monkeypatch.setenv("TMDB_TOKEN", "fake-token")
 
     def fake_match_pending_films(search: SearchFunction) -> Counter[MatchStatus]:
-        fake_review.append("match")
+        fake_db_steps.append("match")
         return Counter()
 
     monkeypatch.setattr(main, "match_pending_films", fake_match_pending_films)
 
     main.main(["-m"])
 
-    assert fake_review == ["apply", "match", "write"]
+    assert fake_db_steps == ["apply", "match", "download", "write"]
 
 
 @pytest.mark.parametrize(
@@ -330,7 +339,7 @@ def test_main_review_messages(
 def test_main_manual_matches_error(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    fake_review: list[str],
+    fake_db_steps: list[str],
     fake_match: list[SearchFunction],
 ) -> None:
     def fake_apply_manual_matches(path: Path) -> NoReturn:
@@ -346,7 +355,8 @@ def test_main_manual_matches_error(
 
     assert exc_info.value.code == 1
     assert fake_match == []
-    assert "write" not in fake_review
+    assert "download" not in fake_db_steps
+    assert "write" not in fake_db_steps
     captured = capsys.readouterr()
     assert "El pipeline no se ha completado" in captured.err
     assert "no están en la watchlist" in captured.err
@@ -369,3 +379,81 @@ def test_main_review_file_error(
     captured = capsys.readouterr()
     assert "El pipeline no se ha completado" in captured.err
     assert "Permission denied" in captured.err
+
+
+@pytest.mark.parametrize(
+    "summary, expected_lines, unexpected_text",
+    [
+        pytest.param(
+            DownloadSummary(downloaded_count=0, not_found=[]),
+            ["No hay películas pendientes de descargar"],
+            "Se han descargado",
+            id="nothing_pending",
+        ),
+        pytest.param(
+            DownloadSummary(downloaded_count=3, not_found=[]),
+            ["Se han descargado los detalles de 3 películas"],
+            "No se han encontrado",
+            id="downloaded",
+        ),
+        pytest.param(
+            DownloadSummary(downloaded_count=0, not_found=[NOT_FOUND_MOVIE]),
+            [
+                "No se han encontrado en TMDB 1 películas",
+                "Corrige su tmdb_id en data/manual_matches.csv",
+                "https://boxd.it/aaa (tmdb_id 999)",
+            ],
+            "No hay películas pendientes de descargar",
+            id="not_found",
+        ),
+        pytest.param(
+            DownloadSummary(downloaded_count=2, not_found=[NOT_FOUND_MOVIE]),
+            [
+                "Se han descargado los detalles de 2 películas",
+                "No se han encontrado en TMDB 1 películas",
+            ],
+            None,
+            id="downloaded_and_not_found",
+        ),
+    ],
+)
+def test_main_download_messages(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fake_match: list[SearchFunction],
+    summary: DownloadSummary,
+    expected_lines: Sequence[str],
+    unexpected_text: str | None,
+) -> None:
+    monkeypatch.setattr(main, "download_pending_movies", lambda get_details: summary)
+
+    main.main(["-m"])
+
+    captured = capsys.readouterr()
+    for line in expected_lines:
+        assert line in captured.out
+    if unexpected_text is not None:
+        assert unexpected_text not in captured.out
+    assert captured.err == ""
+
+
+def test_main_download_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fake_db_steps: list[str],
+    fake_match: list[SearchFunction],
+) -> None:
+    def fake_download_pending_movies(get_details: DetailsFunction) -> NoReturn:
+        raise requests.HTTPError("503 Server Error")
+
+    monkeypatch.setattr(main, "download_pending_movies", fake_download_pending_movies)
+
+    with pytest.raises(SystemExit) as exc_info:
+        main.main(["-m"])
+
+    assert exc_info.value.code == 1
+    assert "apply" in fake_db_steps
+    assert "write" not in fake_db_steps
+    captured = capsys.readouterr()
+    assert "El pipeline no se ha completado" in captured.err
+    assert "503 Server Error" in captured.err
