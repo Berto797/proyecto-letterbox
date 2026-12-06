@@ -1,7 +1,10 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 
 import psycopg
 from psycopg.rows import TupleRow
+from psycopg.types.json import Jsonb
 
 from matching import MatchStatus
 
@@ -39,6 +42,23 @@ SELECT_MATCHES = """
     SELECT letterboxd_uri, tmdb_id, match_status
     FROM tmdb_matches
     ORDER BY letterboxd_uri
+"""
+INSERT_MOVIE_DETAILS = """
+    INSERT INTO raw_tmdb_movies (
+        tmdb_id,
+        response,
+        fetched_at
+    )
+    VALUES (
+        %(tmdb_id)s,
+        %(response)s,
+        %(fetched_at)s
+    )
+"""
+SELECT_MOVIE_DETAILS = """
+    SELECT tmdb_id, response, fetched_at
+    FROM raw_tmdb_movies
+    ORDER BY tmdb_id
 """
 OLDER_LOAD = datetime(2026, 1, 1, tzinfo=UTC)
 NEWER_LOAD = datetime(2026, 2, 1, tzinfo=UTC)
@@ -79,3 +99,19 @@ def insert_match(
     }
     with conn.cursor() as cur:
         cur.execute(INSERT_MATCH, row)
+
+
+def insert_movie_details(
+    conn: psycopg.Connection[TupleRow],
+    tmdb_id: int,
+    response: Mapping[str, Any],
+    fetched_at: datetime = OLDER_LOAD,
+) -> None:
+    """Inserta los detalles de una película en raw_tmdb_movies."""
+    row = {
+        "tmdb_id": tmdb_id,
+        "response": Jsonb(response),
+        "fetched_at": fetched_at,
+    }
+    with conn.cursor() as cur:
+        cur.execute(INSERT_MOVIE_DETAILS, row)

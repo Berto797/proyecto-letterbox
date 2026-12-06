@@ -1,8 +1,8 @@
 # proyecto-letterbox
 
-A data pipeline that loads a [Letterboxd](https://letterboxd.com/) watchlist export into PostgreSQL and matches each film with its [TMDB](https://www.themoviedb.org/) id, as the first step towards enriching it with data from TMDB.
+A data pipeline that loads a [Letterboxd](https://letterboxd.com/) watchlist export into PostgreSQL, matches each film with its [TMDB](https://www.themoviedb.org/) id and downloads its details from TMDB (cast and crew, keywords and where to watch it), as the raw data for later analysis.
 
-> **Status:** work in progress. Extraction, loading into the raw layer and matching with TMDB are working: each film is searched on TMDB, the result is stored in PostgreSQL, and ambiguous or not-found matches can be reviewed and fixed by hand. The next step is downloading the movie details.
+> **Status:** work in progress. Extraction, loading into the raw layer and matching with TMDB are working: each film is searched on TMDB, the result is stored in PostgreSQL, and ambiguous or not-found matches can be reviewed and fixed by hand, and the details of every matched film are downloaded and stored as raw JSON. The next step is modelling that data with dbt.
 
 ## How it works
 
@@ -29,11 +29,15 @@ data/processed/watchlist_<timestamp>.csv   (only after a successful load)
                 and saves the result (one commit per film)
         │
         ▼
+  details   ──  downloads the details of every matched film not yet in
+                raw_tmdb_movies and saves the response (one commit per film)
+        │
+        ▼
    review   ──  writes the ambiguous and not_found films
                 to data/review/pending_matches.csv
 ```
 
-For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the match status (`matched`, `ambiguous`, `not_found` or `manual`) and when it was saved. The steps after the load read the films from the database, not from the CSV, so they can also be run on their own with `--match-only`.
+For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the match status (`matched`, `ambiguous`, `not_found` or `manual`) and when it was saved. For each `matched` or `manual` film, `raw_tmdb_movies` stores the full TMDB response as JSON (details, `credits`, `keywords` and `watch/providers`) and when it was downloaded. The steps after the load read the films from the database, not from the CSV, so they can also be run on their own with `--match-only`.
 
 ## Tech stack
 
@@ -68,8 +72,9 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
 │   ├── main.py         # entry point: runs the full pipeline
 │   ├── matching.py     # matches each watchlist film with its TMDB id
 │   ├── review.py       # manual matches and the review file
-│   ├── tmdb_client.py  # TMDB API client (movie search)
-│   └── tmdb_matches.py # finds pending films, matches them and saves the results
+│   ├── tmdb_client.py  # TMDB API client (movie search and details)
+│   ├── tmdb_matches.py # finds pending films, matches them and saves the results
+│   └── tmdb_movies.py  # downloads the details of the matched films
 ├── tests/
 ├── .env.example        # template for your .env
 ├── CLAUDE.md           # instructions for Claude Code
@@ -121,7 +126,7 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
    python src/main.py
    ```
 
-   After a successful load, the CSV is moved from `data/input/` to `data/processed/`. Then the manual matches are applied (see step 6), every film that is not yet in `tmdb_matches` is searched on TMDB, and a summary by status is printed (for example, `Se han emparejado 192 películas: matched 174, ambiguous 16, not_found 2`). Finally, the films to review are written to `data/review/pending_matches.csv` (for example, `Hay 18 películas por revisar en data/review/pending_matches.csv`). If any step fails, the error is printed to stderr and the program exits with code 1. If the load fails, the CSV stays in `data/input/`; if the matching fails, the films matched so far are kept.
+   After a successful load, the CSV is moved from `data/input/` to `data/processed/`. Then the manual matches are applied (see step 6), every film that is not yet in `tmdb_matches` is searched on TMDB, and a summary by status is printed (for example, `Se han emparejado 192 películas: matched 174, ambiguous 16, not_found 2`). Then the details of every matched film that does not have them yet are downloaded (for example, `Se han descargado los detalles de 177 películas`). If TMDB does not know a `tmdb_id` (usually a typo in `manual_matches.csv`), the film is skipped and listed so you can fix it; it is tried again on the next run. Finally, the films to review are written to `data/review/pending_matches.csv` (for example, `Hay 18 películas por revisar en data/review/pending_matches.csv`). If any step fails, the error is printed to stderr and the program exits with code 1. If the load fails, the CSV stays in `data/input/`; if the matching or the download fails, the films processed so far are kept.
 
    To copy the CSV instead of moving it (handy for repeated test runs), use `--keep-original` (`-k`):
 
@@ -150,7 +155,7 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
 
    Then run the pipeline again (`python src/main.py --match-only` is enough). The films in the file are saved as `manual`, replacing their previous match, and disappear from the review file. Films with no equivalent on TMDB (for example, TV series) can be left out: they stay as `not_found`.
 
-> Each run loads the whole export again, as a new snapshot identified by its `source_file`. Duplicates across runs are expected in the raw layer. Films that already have a row in `tmdb_matches` are not searched again.
+> Each run loads the whole export again, as a new snapshot identified by its `source_file`. Duplicates across runs are expected in the raw layer. Films that already have a row in `tmdb_matches` are not searched again, and films whose details are already in `raw_tmdb_movies` are not downloaded again.
 
 ## Tests
 
@@ -158,9 +163,9 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
 pytest
 ```
 
-- **Unit tests** cover CSV discovery, validation and reading, file handling, and the row transformation before loading. They also cover reading and validating `manual_matches.csv` and writing the review file (columns, TMDB links, empty file, BOM), and check that a row copied from the review file can be read as a manual match. The pipeline in `main.py` is tested with the database and TMDB steps replaced by fakes: the CSV is only moved after a successful load, `--match-only` skips the load, the steps run in order (manual → match → review), and failures (including a missing `TMDB_TOKEN`, a TMDB error, an invalid manual file or a review file that cannot be written) exit with code 1.
-- **TMDB tests** never call the real API. The matching logic receives a fake search function, and the TMDB client runs against a fake HTTP session that records each request and returns prepared responses or errors. Another test checks the retry policy configured on the real session.
-- **Integration tests** run `load_raw`, the `tmdb_matches` functions (finding pending films, saving matches and the full matching run, with a fake TMDB search) and the `review` functions (applying manual matches and finding and writing the films to review) against a real, disposable PostgreSQL 17 started with [testcontainers](https://testcontainers.com/). The schema is created from the same `sql/` scripts used by Docker Compose, so tests never touch your development database.
+- **Unit tests** cover CSV discovery, validation and reading, file handling, and the row transformation before loading. They also cover reading and validating `manual_matches.csv` and writing the review file (columns, TMDB links, empty file, BOM), and check that a row copied from the review file can be read as a manual match. The pipeline in `main.py` is tested with the database and TMDB steps replaced by fakes: the CSV is only moved after a successful load, `--match-only` skips the load, the steps run in order (manual → match → details → review), the download summary is printed for every case, and failures (including a missing `TMDB_TOKEN`, a TMDB error, an invalid manual file or a review file that cannot be written) exit with code 1.
+- **TMDB tests** never call the real API. The matching logic and the download receive fake TMDB functions, and the TMDB client runs against a fake HTTP session that records each request (including the language and the `append_to_response` parameters) and returns prepared responses or errors, such as a 404 for an unknown movie. Another test checks the retry policy configured on the real session.
+- **Integration tests** run `load_raw`, the `tmdb_matches` functions (finding pending films, saving matches and the full matching run, with a fake TMDB search) the `review` functions (applying manual matches and finding and writing the films to review) and the `tmdb_movies` functions (finding the films without details, saving them and the full download run, including unknown movies and a failure halfway) against a real, disposable PostgreSQL 17 started with [testcontainers](https://testcontainers.com/). The schema is created from the same `sql/` scripts used by Docker Compose, so tests never touch your development database.
 - Tests never read your `.env`: it is only loaded when `main.py` is run from the command line.
 
 > Docker must be running for the integration tests. Your `letterbox-db` container does not need to be up: testcontainers starts its own.
@@ -185,6 +190,11 @@ pytest
 - **Pending films are those without a match.** The matching step takes the latest version of each film (by `letterboxd_uri`) from `raw_watchlist` and skips the ones that already have a row in `tmdb_matches`, so repeated loads do not cause repeated searches.
 - **Temporary TMDB errors are retried.** Rate-limit (429) and server (5xx) errors and connection failures are retried up to 3 times, waiting longer each time and honouring the `Retry-After` header. Other errors, such as an invalid token (401), fail at once.
 - **Resumable matching.** Each match is committed as soon as it is saved. If a TMDB request still fails after the retries, the run stops instead of skipping the film, the matches already saved are kept, and the next run continues with the films that are still pending.
+- **One request per film for the details.** The details are requested with `append_to_response=credits,keywords,watch/providers`, so the cast and crew, the keywords and the streaming providers come in the same response. Keywords are kept for a future content-based recommender.
+- **Details are stored as raw JSON.** `raw_tmdb_movies` keeps the whole response in a `JSONB` column, like the raw layer of the watchlist: nothing is lost, and choosing and typing the fields belongs to the dbt models.
+- **English metadata.** Searches and details are requested with `language=en-US`, so titles, overviews and genres come in one language whatever the film's country.
+- **Each TMDB movie is downloaded once.** Pending details are looked up by `tmdb_id`, so two watchlist entries that point to the same movie cause a single request. Only `matched` and `manual` films are downloaded; `ambiguous` ones wait for review.
+- **Unknown TMDB ids do not stop the run.** A 404 for the details is expected (usually a wrong id in the manual file): the film is skipped, listed in the output and retried on the next run. Any other error stops the run, keeping the details already saved, like the matching step.
 - **Manual matches take precedence.** Films in `data/manual_matches.csv` are saved with the `manual` status, replacing any automatic match, and are never searched on TMDB. They are applied before the automatic matching, so a film added to the file is not searched first. The file is applied on every run.
 - **The manual file is applied all or nothing.** It is validated before anything is saved (required columns, a positive integer `tmdb_id`, no repeated films) and every film must be in the watchlist; if any check fails, no row is saved and the error names the line or the films to fix.
 - **The review file is regenerated on every run,** even when there is nothing to review (then it only has the header), so an old file with films already fixed is never left behind.
@@ -199,15 +209,17 @@ pytest
 - [x] Integration tests for the load with testcontainers
 - [x] `main.py` orchestrating extract → load → move to processed
 - [x] CI with GitHub Actions and pre-commit hooks
-- [ ] Enrichment with TMDB data
+- [x] Enrichment with TMDB data
   - [x] TMDB client and title-matching logic
   - [x] Store the matches in PostgreSQL
   - [x] Review ambiguous and not-found matches by hand
-  - [ ] Download movie details from TMDB
+  - [x] Download movie details from TMDB
+- [ ] Data modelling with dbt
 
 ## Disclaimer
 
 This is a personal, non-commercial project.
 
 - This product uses the TMDB API but is not endorsed or certified by [TMDB](https://www.themoviedb.org/).
+- Streaming availability data (`watch/providers`) is provided by [JustWatch](https://www.justwatch.com/) through TMDB.
 - Not affiliated with Letterboxd. It only processes the CSV that each user exports from their own account.
