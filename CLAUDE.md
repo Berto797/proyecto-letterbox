@@ -18,7 +18,7 @@ ruff format .           # format
 mypy                    # types, strict mode (src/ and tests/)
 pytest                  # all tests; Docker must be running for the integration tests
 docker compose up -d    # development database (letterbox-db)
-python src/main.py      # full pipeline; --match-only (-m) skips the CSV load
+python src/main.py      # full pipeline; --skip-load (-s) skips the CSV load
 ```
 
 Before saying that a change is finished, run `ruff check .`, `ruff format --check .`, `mypy` and `pytest`, and report the result.

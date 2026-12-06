@@ -105,7 +105,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     imprime cuántas se han descargado y cuáles no existen en TMDB. Por
     último, escribe en data/review/pending_matches.csv las películas
     ambiguous y not_found que hay que revisar a mano. Con la opción
-    --match-only se salta la carga del CSV y hace el resto de pasos.
+    --skip-load se salta la carga del CSV y hace el resto de pasos.
 
     Args:
         argv: Argumentos de la línea de comandos, sin el nombre del
@@ -134,8 +134,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "(conserva el original en input)",
     )
     parser.add_argument(
-        "-m",
-        "--match-only",
+        "-s",
+        "--skip-load",
         action="store_true",
         help="No carga ningún CSV: solo aplica los emparejamientos manuales, "
         "empareja con TMDB las películas pendientes, descarga sus detalles "
@@ -144,7 +144,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     try:
-        if not args.match_only:
+        if not args.skip_load:
             _load_watchlist(keep_original=args.keep_original)
         _apply_manual_matches()
         client = _create_tmdb_client()
