@@ -164,16 +164,16 @@ def test_main_load_error(
     "args",
     [
         pytest.param(
-            ["--match-only"],
-            id="match_only_long",
+            ["--skip-load"],
+            id="skip_load_long",
         ),
         pytest.param(
-            ["-m"],
-            id="match_only_short",
+            ["-s"],
+            id="skip_load_short",
         ),
     ],
 )
-def test_main_match_only(
+def test_main_skip_load(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -192,7 +192,7 @@ def test_main_match_only(
     def fake_load_raw(
         csv_processed_path: Path, film_list: Sequence[Mapping[str, str]]
     ) -> NoReturn:
-        raise AssertionError("no debería llamarse con --match-only")
+        raise AssertionError("no debería llamarse con --skip-load")
 
     monkeypatch.setattr(main, "load_raw", fake_load_raw)
 
@@ -214,7 +214,7 @@ def test_main_no_pending_films(
     monkeypatch.setenv("TMDB_TOKEN", "fake-token")
     monkeypatch.setattr(main, "match_pending_films", lambda search: Counter())
 
-    main.main(["-m"])
+    main.main(["-s"])
 
     captured = capsys.readouterr()
     assert "No hay películas pendientes de emparejar" in captured.out
@@ -232,7 +232,7 @@ def test_main_tmdb_error(
     monkeypatch.setattr(main, "match_pending_films", fake_match_pending_films)
 
     with pytest.raises(SystemExit) as exc_info:
-        main.main(["-m"])
+        main.main(["-s"])
 
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
@@ -266,7 +266,7 @@ def test_main_missing_token(
         monkeypatch.setenv("TMDB_TOKEN", token)
 
     with pytest.raises(SystemExit) as exc_info:
-        main.main(["-m"])
+        main.main(["-s"])
 
     assert exc_info.value.code == 1
     assert fake_match == []
@@ -287,7 +287,7 @@ def test_main_steps_order(
 
     monkeypatch.setattr(main, "match_pending_films", fake_match_pending_films)
 
-    main.main(["-m"])
+    main.main(["-s"])
 
     assert fake_db_steps == ["apply", "match", "download", "write"]
 
@@ -326,7 +326,7 @@ def test_main_review_messages(
     monkeypatch.setattr(main, "apply_manual_matches", lambda path: applied_count)
     monkeypatch.setattr(main, "write_review_file", lambda path: films_count)
 
-    main.main(["-m"])
+    main.main(["-s"])
 
     captured = capsys.readouterr()
     for line in expected_lines:
@@ -351,7 +351,7 @@ def test_main_manual_matches_error(
     monkeypatch.setattr(main, "apply_manual_matches", fake_apply_manual_matches)
 
     with pytest.raises(SystemExit) as exc_info:
-        main.main(["-m"])
+        main.main(["-s"])
 
     assert exc_info.value.code == 1
     assert fake_match == []
@@ -373,7 +373,7 @@ def test_main_review_file_error(
     monkeypatch.setattr(main, "write_review_file", fake_write_review_file)
 
     with pytest.raises(SystemExit) as exc_info:
-        main.main(["-m"])
+        main.main(["-s"])
 
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
@@ -427,7 +427,7 @@ def test_main_download_messages(
 ) -> None:
     monkeypatch.setattr(main, "download_pending_movies", lambda get_details: summary)
 
-    main.main(["-m"])
+    main.main(["-s"])
 
     captured = capsys.readouterr()
     for line in expected_lines:
@@ -449,7 +449,7 @@ def test_main_download_error(
     monkeypatch.setattr(main, "download_pending_movies", fake_download_pending_movies)
 
     with pytest.raises(SystemExit) as exc_info:
-        main.main(["-m"])
+        main.main(["-s"])
 
     assert exc_info.value.code == 1
     assert "apply" in fake_db_steps

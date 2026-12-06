@@ -37,7 +37,7 @@ data/processed/watchlist_<timestamp>.csv   (only after a successful load)
                 to data/review/pending_matches.csv
 ```
 
-For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the match status (`matched`, `ambiguous`, `not_found` or `manual`) and when it was saved. For each `matched` or `manual` film, `raw_tmdb_movies` stores the full TMDB response as JSON (details, `credits`, `keywords` and `watch/providers`) and when it was downloaded. The steps after the load read the films from the database, not from the CSV, so they can also be run on their own with `--match-only`.
+For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the match status (`matched`, `ambiguous`, `not_found` or `manual`) and when it was saved. For each `matched` or `manual` film, `raw_tmdb_movies` stores the full TMDB response as JSON (details, `credits`, `keywords` and `watch/providers`) and when it was downloaded. The steps after the load read the films from the database, not from the CSV, so they can also be run on their own with `--skip-load`.
 
 ## Tech stack
 
@@ -134,10 +134,10 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
    python src/main.py --keep-original
    ```
 
-   To skip the load and run only the other steps (for example, to resume after a TMDB error or to apply new manual matches), use `--match-only` (`-m`):
+   To skip the load and run only the other steps (for example, to resume after a TMDB error or to apply new manual matches), use `--skip-load` (`-s`):
 
    ```bash
-   python src/main.py --match-only
+   python src/main.py --skip-load
    ```
 
 6. Review the matches. Open `data/review/pending_matches.csv` (it opens correctly in Excel). It lists every `ambiguous` and `not_found` film with a link to check it on TMDB: for `ambiguous` films, the link opens the proposed candidate (`tmdb_id`); for `not_found` films, it opens a TMDB search for the title.
@@ -153,7 +153,7 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
    https://boxd.it/2aLE,251,Ghost,1990
    ```
 
-   Then run the pipeline again (`python src/main.py --match-only` is enough). The films in the file are saved as `manual`, replacing their previous match, and disappear from the review file. Films with no equivalent on TMDB (for example, TV series) can be left out: they stay as `not_found`.
+   Then run the pipeline again (`python src/main.py --skip-load` is enough). The films in the file are saved as `manual`, replacing their previous match, and disappear from the review file. Films with no equivalent on TMDB (for example, TV series) can be left out: they stay as `not_found`.
 
 > Each run loads the whole export again, as a new snapshot identified by its `source_file`. Duplicates across runs are expected in the raw layer. Films that already have a row in `tmdb_matches` are not searched again, and films whose details are already in `raw_tmdb_movies` are not downloaded again.
 
@@ -163,7 +163,7 @@ For each film, `tmdb_matches` stores its TMDB id (empty when `not_found`), the m
 pytest
 ```
 
-- **Unit tests** cover CSV discovery, validation and reading, file handling, and the row transformation before loading. They also cover reading and validating `manual_matches.csv` and writing the review file (columns, TMDB links, empty file, BOM), and check that a row copied from the review file can be read as a manual match. The pipeline in `main.py` is tested with the database and TMDB steps replaced by fakes: the CSV is only moved after a successful load, `--match-only` skips the load, the steps run in order (manual → match → details → review), the download summary is printed for every case, and failures (including a missing `TMDB_TOKEN`, a TMDB error, an invalid manual file or a review file that cannot be written) exit with code 1.
+- **Unit tests** cover CSV discovery, validation and reading, file handling, and the row transformation before loading. They also cover reading and validating `manual_matches.csv` and writing the review file (columns, TMDB links, empty file, BOM), and check that a row copied from the review file can be read as a manual match. The pipeline in `main.py` is tested with the database and TMDB steps replaced by fakes: the CSV is only moved after a successful load, `--skip-load` skips the load, the steps run in order (manual → match → details → review), the download summary is printed for every case, and failures (including a missing `TMDB_TOKEN`, a TMDB error, an invalid manual file or a review file that cannot be written) exit with code 1.
 - **TMDB tests** never call the real API. The matching logic and the download receive fake TMDB functions, and the TMDB client runs against a fake HTTP session that records each request (including the language and the `append_to_response` parameters) and returns prepared responses or errors, such as a 404 for an unknown movie. Another test checks the retry policy configured on the real session.
 - **Integration tests** run `load_raw`, the `tmdb_matches` functions (finding pending films, saving matches and the full matching run, with a fake TMDB search) the `review` functions (applying manual matches and finding and writing the films to review) and the `tmdb_movies` functions (finding the films without details, saving them and the full download run, including unknown movies and a failure halfway) against a real, disposable PostgreSQL 17 started with [testcontainers](https://testcontainers.com/). The schema is created from the same `sql/` scripts used by Docker Compose, so tests never touch your development database.
 - Tests never read your `.env`: it is only loaded when `main.py` is run from the command line.
